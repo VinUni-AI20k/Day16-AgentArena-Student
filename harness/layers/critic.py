@@ -79,16 +79,35 @@ class Critic(Middleware):
     name = "critic"
 
     def after_agent(self, ctx, report):
-        # TODO (§2): khoảng 10-25 dòng.
-        #  1. Lấy report["claims"]; nếu rỗng hoặc không phải list thì thôi.
-        #  2. Với mỗi claim: nếu claim["text"] có trong ctx.observed_text
-        #     -> giữ nguyên (KHÔNG sửa chữ).
-        #  3. Nếu không: thử tách câu ghép (trường hợp (c) ở docstring).
-        #     Tách được -> giữ cả hai nửa, mỗi nửa gắn doc_id của tài liệu
-        #     thật sự chứa nó, và đặt report["abstain"] = True.
-        #  4. Không tách được -> đây là bịa: bỏ claim đi.
-        #  5. Nếu không còn claim nào: report["abstain"] = True,
-        #     claims = [], citations = [], và viết lại "answer" nói rõ là
-        #     không đủ căn cứ.
-        #  6. Cập nhật report["citations"] cho khớp với claims còn lại.
-        return report  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        claims = report.get("claims")
+        if not claims or not isinstance(claims, list):
+            return report
+
+        new_claims = []
+        for claim in claims:
+            text = claim.get("text", "")
+            if ctx.saw(text):
+                new_claims.append(claim)
+            else:
+                parts = text.split(" và ")
+                if len(parts) == 2 and ctx.saw(parts[0]) and ctx.saw(parts[1]):
+                    for part in parts:
+                        doc_id = claim.get("doc_id")
+                        if ctx.corpus:
+                            for doc in ctx.corpus.docs:
+                                if part in doc.body and ctx.saw(doc.body):
+                                    doc_id = doc.doc_id
+                                    break
+                        new_claims.append({"doc_id": doc_id, "text": part})
+                    report["abstain"] = True
+
+        if not new_claims:
+            report["abstain"] = True
+            report["claims"] = []
+            report["citations"] = []
+            report["answer"] = "Tôi không có đủ thông tin để trả lời."
+        else:
+            report["claims"] = new_claims
+            report["citations"] = sorted(list({c.get("doc_id") for c in new_claims if c.get("doc_id")}))
+
+        return report

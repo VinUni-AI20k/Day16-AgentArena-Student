@@ -86,16 +86,24 @@ class Retry(Middleware):
         self.reserve = max(0, int(reserve))
 
     def wrap_tool_call(self, ctx, call, name, args):
+        # Lần gọi tool đầu tiên
         result = call(name, args)
-        # TODO (§7): khoảng 8-12 dòng.
-        #  1. Trong khi số lần đã thử < self.max_attempts VÀ kết quả còn
-        #     hỏng — tức `(not result.ok) or is_degraded(result.content)` —
-        #     thì gọi lại `call(name, args)` với ĐÚNG name/args cũ.
-        #  2. DỪNG THỬ LẠI khi ngân sách đã cạn: nếu
-        #     `ctx.max_tool_calls` khác None và
-        #     `ctx.tools.calls >= ctx.max_tool_calls - self.reserve`
-        #     thì đừng gọi thêm lượt nào nữa (xem phần cảnh báo ở trên).
-        #  3. Trả về kết quả cuối cùng (kể cả khi vẫn hỏng: agent phải
-        #     nhìn thấy sự thật, đừng bịa nội dung thay nó).
-        #  4. Ghi số lần đã thử vào ctx.state để gỡ lỗi.
-        return result  # <- mặc định KHÔNG LÀM GÌ: agent vẫn chạy được
+        attempts = 1
+
+        # 1. Nếu kết quả hỏng hoặc bị suy giảm chất lượng, và số lần thử vẫn còn
+        while attempts < self.max_attempts and (not result.ok or is_degraded(result.content)):
+
+            # 2. NGAY LẬP TỨC KIỂM TRA NGÂN SÁCH:
+            # Nếu ngân sách đã cạn, DỪNG vòng lặp và không cố gọi lại nữa
+            if ctx.max_tool_calls is not None and ctx.tools.calls >= ctx.max_tool_calls - self.reserve:
+                break
+
+            # 3. Gọi lại tool y như cũ và tăng biến đếm
+            result = call(name, args)
+            attempts += 1
+
+        # 4. Ghi lại số lần đã thử vào trạng thái của Agent (để lúc cần soi lại cho dễ)
+        ctx.state["retry_attempts"] = attempts
+
+        # 5. Trả về kết quả cuối cùng (thành công hay vẫn hỏng thì cũng phải trả về)
+        return result
