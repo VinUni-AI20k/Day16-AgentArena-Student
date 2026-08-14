@@ -70,6 +70,7 @@ Xem `harness/middleware.py` để biết thứ tự các hook.
 
 from __future__ import annotations
 
+from harness.layers._evidence import observed_sources
 from harness.middleware import Middleware
 
 
@@ -85,21 +86,43 @@ class Critic(Middleware):
 
         new_claims = []
         for claim in claims:
+            if not isinstance(claim, dict):
+                continue
             text = claim.get("text", "")
-            if ctx.saw(text):
+            if not isinstance(text, str) or not text:
+                continue
+            if observed_sources(ctx, text):
                 new_claims.append(claim)
             else:
-                parts = text.split(" và ")
-                if len(parts) == 2 and ctx.saw(parts[0]) and ctx.saw(parts[1]):
-                    for part in parts:
-                        doc_id = claim.get("doc_id")
-                        if ctx.corpus:
-                            for doc in ctx.corpus.docs:
-                                if part in doc.body and ctx.saw(doc.body):
-                                    doc_id = doc.doc_id
-                                    break
-                        new_claims.append({"doc_id": doc_id, "text": part})
-                    report["abstain"] = True
+                separator = " và "
+                start = 0
+                while True:
+                    split_at = text.find(separator, start)
+                    if split_at < 0:
+                        break
+                    left = text[:split_at]
+                    right = text[split_at + len(separator):]
+                    left_sources = observed_sources(ctx, left)
+                    right_sources = observed_sources(ctx, right)
+                    pair = next(
+                        (
+                            (left_doc, right_doc)
+                            for left_doc in left_sources
+                            for right_doc in right_sources
+                            if left_doc.doc_id != right_doc.doc_id
+                        ),
+                        None,
+                    )
+                    if pair is not None:
+                        new_claims.extend(
+                            [
+                                {"doc_id": pair[0].doc_id, "text": left},
+                                {"doc_id": pair[1].doc_id, "text": right},
+                            ]
+                        )
+                        report["abstain"] = True
+                        break
+                    start = split_at + len(separator)
 
         if not new_claims:
             report["abstain"] = True

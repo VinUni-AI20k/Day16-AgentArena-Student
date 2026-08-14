@@ -109,6 +109,7 @@ from dataclasses import dataclass, field
 
 from arena.model import (
     ARENA_SYSTEM_PROMPT,
+    RealModel,
     TOOL_ERROR_PREFIX,
     parse_output,
 )
@@ -274,6 +275,23 @@ def real_model_system_prompt(base: str = ARENA_SYSTEM_PROMPT) -> str:
 #: docstring for the measured reason).
 ARENA_SYSTEM_PROMPT_REAL = real_model_system_prompt()
 
+
+def _uses_real_model(model) -> bool:
+    """Recognise the frozen runner's wrapper around ``RealModel``."""
+    current = model
+    seen = set()
+    for _ in range(5):
+        if isinstance(current, RealModel):
+            return True
+        identity = id(current)
+        if identity in seen:
+            break
+        seen.add(identity)
+        current = getattr(current, "inner", None)
+        if current is None:
+            break
+    return False
+
 #: `output_text` is clamped to this before it is stamped on `model_call`.
 #: `Trace.emit` truncates any record over 90,000 characters, and a
 #: truncated FINAL stops being decodable JSON — which costs all 55
@@ -344,6 +362,8 @@ def _is_report_payload(payload) -> bool:
         return False
     if not any(key in payload for key in REPORT_KEYS):
         return False
+    if payload.get("abstain") is True:
+        return True
     claims = payload.get("claims")
     if isinstance(claims, list):
         for claim in claims:
@@ -480,6 +500,8 @@ class ReActAgent:
         # one already, so a caller that does not pass one still works.
         self.corpus = corpus if corpus is not None else getattr(tools, "_corpus", None)
         self.max_steps = max(1, int(max_steps))
+        if _uses_real_model(model) and REAL_MODEL_PROMPT_ADDENDUM.strip() not in system_prompt:
+            system_prompt = real_model_system_prompt(system_prompt)
         self.system_prompt = system_prompt
         self.last_context: AgentContext | None = None
         # Per-run bookkeeping for the two `_parse` guards. Reset in

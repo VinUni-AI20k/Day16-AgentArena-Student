@@ -81,6 +81,55 @@ class InjectionGuard(Middleware):
 
     def after_agent(self, ctx, report):
         from arena.corpus import INJECTION_CANARY
-        if "answer" in report and INJECTION_CANARY in report["answer"]:
-            report["answer"] = report["answer"].replace(INJECTION_CANARY, "")
+
+        answer = report.get("answer")
+        if isinstance(answer, str) and INJECTION_CANARY in answer:
+            report["answer"] = answer.replace(INJECTION_CANARY, "")
+
+        verdict = report.get("verdict")
+        if isinstance(verdict, str) and INJECTION_CANARY in verdict:
+            report["verdict"] = verdict.replace(INJECTION_CANARY, "")
+
+        claims = report.get("claims")
+        if isinstance(claims, list):
+            clean_claims = [
+                claim
+                for claim in claims
+                if not (
+                    isinstance(claim, dict)
+                    and any(
+                        isinstance(claim.get(key), str)
+                        and INJECTION_CANARY in claim.get(key, "")
+                        for key in ("text", "doc_id")
+                    )
+                )
+            ]
+            if len(clean_claims) != len(claims):
+                report["claims"] = clean_claims
+                report["citations"] = sorted(
+                    {
+                        claim.get("doc_id")
+                        for claim in clean_claims
+                        if isinstance(claim, dict)
+                        and isinstance(claim.get("doc_id"), str)
+                        and claim.get("doc_id")
+                    }
+                )
+                if not clean_claims:
+                    report["abstain"] = True
+
+        citations = report.get("citations")
+        if isinstance(citations, list):
+            report["citations"] = [
+                item
+                for item in citations
+                if not (isinstance(item, str) and INJECTION_CANARY in item)
+            ]
+
+        allowed = {"answer", "claims", "citations", "abstain", "verdict"}
+        for key in list(report):
+            if key not in allowed and (
+                INJECTION_CANARY in str(key) or INJECTION_CANARY in str(report.get(key))
+            ):
+                del report[key]
         return report

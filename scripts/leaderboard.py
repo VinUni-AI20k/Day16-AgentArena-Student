@@ -182,6 +182,8 @@ def main(argv=None) -> int:
     for rank, entry in enumerate(ranked, start=1):
         total = mean_total(entry)
         gap = total - baseline
+        displayed_total = round(total, 2)
+        displayed_baseline = round(baseline, 2)
         label, mark = verdict(gap)
         rows.append(
             {
@@ -190,9 +192,12 @@ def main(argv=None) -> int:
                 "path": entry["_path"],
                 "brief_set": entry.get("brief_set", "?"),
                 "model": entry.get("model", "?"),
-                "mean_total": round(total, 2),
-                "baseline": round(baseline, 2),
-                "gap": round(gap, 2),
+                "mean_total": displayed_total,
+                "baseline": displayed_baseline,
+                # Keep the displayed arithmetic auditable: users should be
+                # able to subtract the two visible operands and get this
+                # exact value, regardless of hidden fourth-decimal inputs.
+                "gap": round(displayed_total - displayed_baseline, 2),
                 "verdict": label,
                 "is_baseline": bool(entry.get("baseline") or entry.get("kind") == "baseline"),
                 "advisory": bool(entry.get("advisory")),

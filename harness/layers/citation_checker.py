@@ -59,7 +59,9 @@ Xem `harness/middleware.py` để biết thứ tự các hook.
 
 from __future__ import annotations
 
+from harness.layers._evidence import document_was_observed, line_supports
 from harness.middleware import Middleware
+from harness.retrieval import adaptive_search_query
 
 
 class CitationChecker(Middleware):
@@ -67,24 +69,54 @@ class CitationChecker(Middleware):
 
     name = "citation_checker"
 
+    def wrap_tool_call(self, ctx, call, name, args):
+        """Refine only the first search while this layer is installed."""
+        if name != "search" or ctx.state.get("initial_search_routed"):
+            return call(name, args)
+        args = dict(args) if isinstance(args, dict) else {}
+        requested = args.get("query")
+        requested = requested if isinstance(requested, str) else ctx.question
+        refined = adaptive_search_query(ctx.question, requested)
+        args["query"] = refined
+        ctx.state["initial_search_routed"] = True
+        ctx.state["initial_search_query"] = requested
+        ctx.state["initial_search_refined"] = refined
+        return call(name, args)
+
     def after_agent(self, ctx, report):
         claims = report.get("claims")
         if not claims or not isinstance(claims, list) or not ctx.corpus:
             return report
 
         for claim in claims:
+            if not isinstance(claim, dict):
+                continue
             doc_id = claim.get("doc_id")
             text = claim.get("text", "")
+            if not isinstance(doc_id, str) or not isinstance(text, str) or not text:
+                continue
 
             doc = ctx.corpus.get(doc_id)
-            if doc and any(text in line for line in doc.body.splitlines()):
+            if (
+                doc
+                and document_was_observed(doc, ctx.observed_text)
+                and line_supports(doc.body, text)
+            ):
                 continue
 
             for cand_doc in ctx.corpus.docs:
-                if cand_doc.body in ctx.observed_text:
-                    if any(text in line for line in cand_doc.body.splitlines()):
-                        claim["doc_id"] = cand_doc.doc_id
-                        break
+                if document_was_observed(cand_doc, ctx.observed_text) and line_supports(
+                    cand_doc.body, text
+                ):
+                    claim["doc_id"] = cand_doc.doc_id
+                    break
 
-        report["citations"] = sorted(list({c.get("doc_id") for c in claims if c.get("doc_id")}))
+        report["citations"] = sorted(
+            {
+                claim.get("doc_id")
+                for claim in claims
+                if isinstance(claim, dict) and isinstance(claim.get("doc_id"), str)
+                and claim.get("doc_id")
+            }
+        )
         return report
